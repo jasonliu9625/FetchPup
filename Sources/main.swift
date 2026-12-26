@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 final class Canvas: NSView {
     override var isFlipped: Bool { true }
@@ -44,6 +45,7 @@ func allowBackgroundCursor() {
 final class Fetch: NSObject, NSApplicationDelegate {
     let dog = overlay(168), ball = overlay(90)
     var pup = Puppy()
+    var settingsWindow: NSWindow?
     var pos = CGPoint.zero, last = CGPoint.zero
     var previous = 0.0, moved = 0.0, clicked = -10.0
     var lastDraw = 0.0
@@ -59,9 +61,10 @@ final class Fetch: NSObject, NSApplicationDelegate {
     var dogView: Canvas { dog.contentView as! Canvas }
     var ballView: Canvas { ball.contentView as! Canvas }
     func applicationDidFinishLaunching(_ notification: Notification) {
-        prefs.register(defaults:["size":1.0,"speed":1.0,"sleep":true])
+        prefs.register(defaults:["size":1.0,"speed":1.0,"sleep":true,"breed":Breed.schnauzer.rawValue])
         item.button?.image = NSImage(systemSymbolName:"pawprint.fill",accessibilityDescription:"小狗光标")
         item.button?.toolTip = "小狗光标"
+        pup.breed = Breed(rawValue:prefs.string(forKey:"breed") ?? "") ?? .schnauzer
         dogView.paint = { [weak self] in self?.pup.draw() }
         ballView.paint = { [weak self] in
             guard let self else { return }
@@ -123,12 +126,34 @@ final class Fetch: NSObject, NSApplicationDelegate {
                 e.state = prefs.double(forKey:key) == value ? .on : .off
             }
         }
+        let settings = add("小狗设置…",#selector(openSettings))
+        settings.keyEquivalent = ","
+        settings.image = NSImage(systemSymbolName:"gearshape",accessibilityDescription:nil)
         options("小狗大小","size",[0.75,1,1.35],["小","中","大"])
         options("追球速度","speed",[0.65,1,1.6],["慢跑","标准","飞奔"])
         add("停下后睡觉",#selector(sleepToggle)).state = prefs.bool(forKey:"sleep") ? .on : .off
         m.addItem(.separator())
         add("退出小狗光标",#selector(quit)).keyEquivalent = "q"
         item.menu = m
+    }
+    @objc func openSettings() {
+        if settingsWindow == nil {
+            let chooser = DogSettings(selection:pup.breed) { [weak self] breed in
+                guard let self else { return }
+                self.prefs.set(breed.rawValue,forKey:"breed")
+                self.pup.breed = breed
+                self.moved = CACurrentMediaTime()
+                self.dogView.needsDisplay = true
+            }
+            let window = NSWindow(contentViewController:NSHostingController(rootView:chooser))
+            window.styleMask = [.titled,.closable]
+            window.title = "小狗光标设置"
+            window.isReleasedWhenClosed = false
+            window.center()
+            settingsWindow = window
+        }
+        NSApp.activate(ignoringOtherApps:true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
     }
     @objc func quit() { NSApp.terminate(nil) }
     @objc func selectOption(_ e:NSMenuItem) {
@@ -219,8 +244,10 @@ final class Fetch: NSObject, NSApplicationDelegate {
         let direction = waitSide ?? 1
         var target = point
         var gap = (38 + 10*abs(cos(pup.heading)) + max(0,-sin(pup.heading))*11)*s + 6*(1-s)
+        if pup.breed != .golden { gap += 3*s }
         if waitSide != nil {
-            target.x += (nap ? 46 : 42)*s*direction
+            let sleepDistance = pup.breed == .golden ? 46.0 : 50.0
+            target.x += (nap ? sleepDistance : 42)*s*direction
             target.y += (nap ? 18 : 23)*s*(point.y > screen.maxY-60*s ? -1 : 1)
             target.y = min(screen.maxY-46*s,max(screen.minY+32*s,target.y))
             gap = 0
@@ -256,7 +283,10 @@ final class Fetch: NSObject, NSApplicationDelegate {
         pup.phase += dt*(9+min(17,rate*0.032))
         pup.time = now
         pup.pounce = max(0,1-(now-clicked)*5)
-        if nap && pup.rest > 0.999 && now - lastDraw < 0.063 { return }
+        // Keep tracking the ball at full rate while reducing redraws for quiet poses.
+        let sinceDraw = now - lastDraw
+        if nap && pup.rest > 0.999 && sinceDraw < 0.079 { return }
+        if sitting && pup.sit > 0.999 && sinceDraw < 0.030 { return }
         lastDraw = now
         dogView.place(pos)
         dogView.needsDisplay = true
