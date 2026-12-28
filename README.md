@@ -2,11 +2,22 @@
 
 鼠标指针变成一颗小球，你一移动鼠标，小狗就追着球跑。停下来，它会坐在球旁边，歪头、摇尾巴，偶尔抬起前爪。等上约 8 秒，它就趴下睡着了。
 
-**v1.1 新增雪纳瑞和萨摩耶。** 点击菜单栏的爪印，打开「小狗设置」，选择喜欢的小狗。切换立即生效，重新打开应用时会保留你的选择。
+**v1.2 支持打字避让和离球距离调节。** 点击菜单栏的爪印，打开「小狗设置」即可选择模式、距离和小狗形象。设置立即生效并自动保存。
 
 ![上排雪纳瑞，下排萨摩耶，分别展示追球、歪头、抬爪和睡觉](追球与等球.gif)
 
-[下载 macOS 版](https://github.com/jasonliu9625/FetchPup/releases/latest/download/FetchPup-macOS-arm64.zip) · [观看新品种动画](https://github.com/jasonliu9625/FetchPup/releases/latest/download/FetchPup-demo.mp4) · [金色小狗实机录屏](https://github.com/jasonliu9625/FetchPup/releases/download/v1.0/FetchPup-demo.mp4)
+[下载 macOS 版](https://github.com/jasonliu9625/FetchPup/releases/latest/download/FetchPup-macOS-arm64.zip) · [观看小狗动画](https://github.com/jasonliu9625/FetchPup/releases/latest/download/FetchPup-demo.mp4) · [金色小狗实机录屏](https://github.com/jasonliu9625/FetchPup/releases/download/v1.0/FetchPup-demo.mp4)
+
+## 打字和拖动时
+
+- **智能模式（默认）**。按键时，小狗和小球会隐藏。移动鼠标约 5 个点或点击即可恢复。按住左键拖动时也会临时隐藏，松开后恢复。
+- **始终显示**。按键和拖动时，小狗照常追球。
+
+智能模式只比较系统按键总次数的变化，不读取按键内容，也不申请输入监控或辅助功能权限。使用快捷键也可能触发避让。
+
+## 离球距离
+
+「近」保留原来的距离。标准大小下，「适中」（默认）多留 24 个点，「远」多留 56 个点。距离随小狗大小调整，追球、坐等和睡觉时都会生效。
 
 ## 安装与使用
 
@@ -23,6 +34,8 @@
 ```bash
 ./script/build_and_run.sh
 ```
+
+运行前请先退出已安装的版本，避免两个实例同时控制指针。运行 `swift test` 可检查模式切换、偏好迁移和屏幕边缘的避让逻辑。
 
 构建脚本会启动生成的 `dist/小狗光标.app`。使用 `./script/build_and_run.sh --verify` 可检查启动、光标隐藏与恢复状态。
 

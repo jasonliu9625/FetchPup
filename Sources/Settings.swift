@@ -26,6 +26,8 @@ private struct BreedIllustration: NSViewRepresentable {
 
 struct DogSettings: View {
     @State var selection: Breed
+    @AppStorage("followDistance") private var distance: FollowDistance = .medium
+    @AppStorage("typingMode") private var mode: TypingMode = .smart
     let onChoose: (Breed) -> Void
     var body: some View {
         VStack(alignment:.leading, spacing:16) {
@@ -59,8 +61,41 @@ struct DogSettings: View {
                     .accessibilityAddTraits(chosen ? .isSelected : [])
                 }
             }
+            Divider()
+            Text("离球距离").font(.headline)
+            choices(FollowDistance.allCases,selection:$distance) { $0.name }
+            Text("打字时").font(.headline)
+            choices(TypingMode.allCases,selection:$mode) { $0.name }
+            Text(mode.detail)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(width:408,alignment:.leading)
+                .fixedSize(horizontal:false,vertical:true)
         }
         .padding(24)
         .fixedSize()
+    }
+
+    private func choices<T: Hashable>(_ items: [T], selection: Binding<T>, label: @escaping (T) -> String) -> some View {
+        HStack(spacing:4) {
+            ForEach(items,id: \.self) { item in
+                let active = selection.wrappedValue == item
+                Button {
+                    selection.wrappedValue = item
+                } label: {
+                    Text(label(item))
+                        .fontWeight(active ? .semibold : .regular)
+                        .frame(maxWidth:.infinity,minHeight:30)
+                        .foregroundStyle(active ? Color.white : .primary)
+                        .background(RoundedRectangle(cornerRadius:7).fill(active ? Color.accentColor : .clear))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .frame(width:408)
+        .background(RoundedRectangle(cornerRadius:10).fill(.secondary.opacity(0.12)))
     }
 }

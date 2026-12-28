@@ -51,6 +51,11 @@ final class Fetch: NSObject, NSApplicationDelegate {
     var lastDraw = 0.0
     var waitSide: Double?
     var buttons = 0
+    var avoidance = Avoidance()
+    var lastAction = Avoidance.Action.follow
+    var typingMode: TypingMode {
+        TypingMode(rawValue:prefs.string(forKey:"typingMode") ?? "") ?? .smart
+    }
     var hidden = false, enabled = true, suspended = false
     var retryAfter = 0.0
     var timer: Timer?
@@ -61,6 +66,7 @@ final class Fetch: NSObject, NSApplicationDelegate {
     var dogView: Canvas { dog.contentView as! Canvas }
     var ballView: Canvas { ball.contentView as! Canvas }
     func applicationDidFinishLaunching(_ notification: Notification) {
+        TypingMode.migratePreference(in:prefs)
         prefs.register(defaults:["size":1.0,"speed":1.0,"sleep":true,"breed":Breed.schnauzer.rawValue])
         item.button?.image = NSImage(systemSymbolName:"pawprint.fill",accessibilityDescription:"小狗光标")
         item.button?.toolTip = "小狗光标"
@@ -84,7 +90,7 @@ final class Fetch: NSObject, NSApplicationDelegate {
         refresh()
         if CommandLine.arguments.contains("--verify") {
             DispatchQueue.main.asyncAfter(deadline:.now()+0.6) {
-                let result = "hidden=\(self.hidden) visible=\(visibility()) active=\(NSApp.isActive) windows=\(self.ball.isVisible && self.dog.isVisible)"
+                let result = "keyActivityAvailable=\(CGEventSource.counterForEventType(.combinedSessionState,eventType:.keyDown)>0) listenAccess=\(CGPreflightListenEventAccess()) hidden=\(self.hidden) visible=\(visibility()) active=\(NSApp.isActive) windows=\(self.ball.isVisible && self.dog.isVisible)"
                 // Exercise a cursor reset while tracking, not just initial startup.
                 self.timer?.fireDate = .distantFuture
                 self.ball.orderOut(nil)
@@ -204,6 +210,9 @@ final class Fetch: NSObject, NSApplicationDelegate {
         stop()
         menu()
         guard enabled && !suspended else { return }
+        avoidance = Avoidance()
+        lastAction = .follow
+        dog.alphaValue = 1
         previous = CACurrentMediaTime()
         moved = previous
         last = NSEvent.mouseLocation
@@ -219,45 +228,78 @@ final class Fetch: NSObject, NSApplicationDelegate {
     func tick() {
         let now = CACurrentMediaTime(), dt = min(0.05,now-previous)
         let point = NSEvent.mouseLocation, keys = NSEvent.pressedMouseButtons
-        if keys & ~buttons != 0 { clicked = now }
-        if point != last || keys != 0 { moved = now }
-        if point != last || previous-clicked < 0.35 || previous == moved {
-            ballView.place(point)
-            ballView.needsDisplay = true
+        guard let display = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main else { return }
+        let screen = display.frame
+        let mode = typingMode
+        // Only compare aggregate counts. No keyboard event tap or key codes.
+        let count = mode == .always ? 0 : CGEventSource.counterForEventType(.combinedSessionState,eventType:.keyDown)
+        let pressed = keys & ~buttons != 0
+        if pressed { clicked = now }
+        let action = avoidance.update(mode:mode,count:count,point:point,
+                                      buttons:keys,clicked:pressed || clicked>previous)
+        let changed = action != lastAction
+        if changed || point != last || keys != 0 { moved = now }
+        if action == .follow {
+            if changed || point != last || previous-clicked < 0.35 || previous == moved {
+                ballView.place(point)
+                ballView.needsDisplay = true
+            }
+            reconcileCursor(now)
+        } else if changed {
+            ball.orderOut(nil)
+            releaseCursor()
+            waitSide = nil
         }
-        reconcileCursor(now)
+        let wasHidden = lastAction == .hide
+        lastAction = action
         last = point
         buttons = keys
         previous = now
-        guard let screen = (NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main)?.frame else { return }
+        let alpha = action == .hide ? 0.0 : 1.0
+        if dog.alphaValue != alpha {
+            dog.alphaValue += min(dt*9,max(-dt*9,alpha-dog.alphaValue))
+        }
+        if action == .hide { return }
+        if wasHidden && action == .follow {
+            pos = CGPoint(x:point.x-70*scale,y:point.y+25*scale)
+        }
         let idle = now-moved
         let nap = idle > 8 && prefs.bool(forKey:"sleep")
         let s = scale
+        let distance = FollowDistance(rawValue:prefs.string(forKey:"followDistance") ?? "") ?? .medium
         if idle < 0.55 {
             waitSide = nil
-        } else if waitSide == nil {
-            let margin = 95*s
-            if point.x < screen.minX+margin { waitSide = -1 }
-            else if point.x > screen.maxX-margin { waitSide = 1 }
-            else { waitSide = pos.x > point.x ? -1 : 1 }
+        } else {
+            waitSide = distance.waitingSide(x:point.x,screen:screen,scale:s,
+                                            preferred:waitSide ?? (pos.x > point.x ? -1 : 1))
         }
         let direction = waitSide ?? 1
         var target = point
         var gap = (38 + 10*abs(cos(pup.heading)) + max(0,-sin(pup.heading))*11)*s + 6*(1-s)
         if pup.breed != .golden { gap += 3*s }
+        gap += distance.extra*s
         if waitSide != nil {
             let sleepDistance = pup.breed == .golden ? 46.0 : 50.0
-            target.x += (nap ? sleepDistance : 42)*s*direction
+            target.x += ((nap ? sleepDistance : 42) + distance.extra)*s*direction
             target.y += (nap ? 18 : 23)*s*(point.y > screen.maxY-60*s ? -1 : 1)
             target.y = min(screen.maxY-46*s,max(screen.minY+32*s,target.y))
             gap = 0
         }
         let vx = target.x-pos.x, vy = target.y-pos.y
         let d = hypot(vx,vy)
-        let travel = max(0,d-gap)
-        let step = min(travel, min(1250,180+travel*4)*speed*dt)
+        // Back away gently when the pointer approaches a stationary dog.
+        let retreat = distance != .near && d < gap-2
+        let travel = retreat ? gap-d : max(0,d-gap)
+        let pace = min(1250,180+travel*4)*speed
+        let step = min(travel,pace*dt)
         let oldPos = pos
-        if d > 0 { pos.x += step*vx/d; pos.y += step*vy/d }
+        if d > 0 {
+            let delta = retreat ? -min(step,420*dt) : step
+            pos.x += delta*vx/d
+            pos.y += delta*vy/d
+        } else if retreat {
+            pos.x += (point.x < screen.midX ? 1 : -1)*step
+        }
         pos.x = min(screen.maxX-36*s,max(screen.minX+36*s,pos.x))
         pos.y = min(screen.maxY-46*s,max(screen.minY+32*s,pos.y))
         let settled = waitSide != nil && travel < 4
